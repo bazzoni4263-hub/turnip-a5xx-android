@@ -114,8 +114,28 @@ jobs:
             -Dplatform-sdk-version=36 \
             -Dandroid-libbacktrace=disabled
 
-          ninja -C build-android-aarch64 install
+          set -o pipefail
+          ninja -C build-android-aarch64 -k 0 install 2>&1 | tee "$GITHUB_WORKSPACE/ninja.log"
           test -f /tmp/turnip/lib/libvulkan_freedreno.so
+
+      - name: Show compile errors
+        if: failure()
+        run: |
+          {
+            echo '### First compile errors'
+            echo '```'
+            grep -n -A14 -m6 '^FAILED:' ninja.log | head -160
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -n -E 'error:' ninja.log | head -40 || true
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ninja-log
+          path: ninja.log
+          if-no-files-found: ignore
 
       - name: Package driver zip
         run: |
