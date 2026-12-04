@@ -1,0 +1,149 @@
+name: Build Turnip a5xx (Android / KGSL) for Pixel 2
+
+# Builds the community a5xx Turnip fork (glavakartela/mesa-A5xx) for Android arm64 and packages it
+# as an AdrenoTools-style driver zip. Artifacts only: nothing is published.
+# Build recipe adapted from The412Banner/Banners-Turnip (build_turnip.sh).
+
+on:
+  workflow_dispatch:
+    inputs:
+      mesa_ref:
+        description: "Branch, tag or commit of glavakartela/mesa-A5xx to build"
+        type: string
+        default: "master"
+
+permissions:
+  contents: read
+
+env:
+  NDK_VER: android-ndk-r29
+  SDK_VER: "34"
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout (for the patch script)
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ 2>/dev/null || true; } | xargs -r sudo rm -f
+          sudo apt-get update || { sleep 15; sudo apt-get update; }
+          sudo apt-get install -y ninja-build patchelf unzip flex bison git perl python3-pip glslang-tools curl zip patch pkg-config
+          pip3 install --break-system-packages meson mako pyyaml packaging
+
+      - name: Get the a5xx Mesa fork
+        env:
+          MESA_REF: ${{ inputs.mesa_ref }}
+        run: |
+          git clone https://github.com/glavakartela/mesa-A5xx.git mesa
+          git -C mesa checkout "$MESA_REF"
+          echo "Building Mesa fork commit $(git -C mesa rev-parse HEAD)"
+
+      - name: Let the KGSL loader accept Adreno 5xx kernels
+        run: python3 apply_kgsl_a5xx_fix.py mesa
+
+      - name: Download Android NDK
+        run: |
+          curl -fsSL "https://dl.google.com/android/repository/${NDK_VER}-linux.zip" -o ndk.zip
+          unzip -q ndk.zip
+          echo "NDK_BIN=$PWD/${NDK_VER}/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_ENV"
+
+      - name: Build Turnip
+        working-directory: mesa
+        run: |
+          set -e
+          ndk="$NDK_BIN"
+          # Same NDK r29 compile fixes Banners-Turnip applies
+          sed -i 's/typedef const native_handle_t\* buffer_handle_t;/typedef void* buffer_handle_t;/g' include/android_stub/cutils/native_handle.h || true
+          sed -i 's/, hnd->handle/, (void *)hnd->handle/g' src/util/u_gralloc/u_gralloc_fallback.c || true
+          sed -i -E 's/([a-z_]+)->handle->/((const native_handle_t *)\1->handle)->/g' src/vulkan/runtime/vk_android.c || true
+
+          export PATH="$ndk:$PATH"
+          export CC=clang CXX=clang++ AR=llvm-ar RANLIB=llvm-ranlib STRIP=llvm-strip
+          export LDFLAGS="-fuse-ld=lld"
+          export CFLAGS="-D__ANDROID__ -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
+          export CXXFLAGS="$CFLAGS"
+
+          cat > android-aarch64.txt <<EOF
+          [binaries]
+          ar = '$ndk/llvm-ar'
+          c = ['$ndk/aarch64-linux-android${SDK_VER}-clang']
+          cpp = ['$ndk/aarch64-linux-android${SDK_VER}-clang++', '-fno-exceptions', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables', '--start-no-unused-arguments', '-static-libstdc++', '--end-no-unused-arguments']
+          c_ld = '$ndk/ld.lld'
+          cpp_ld = '$ndk/ld.lld'
+          strip = '$ndk/llvm-strip'
+          pkg-config = ['env', 'PKG_CONFIG_LIBDIR=$ndk/pkg-config', '/usr/bin/pkg-config']
+
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8'
+          endian = 'little'
+          EOF
+
+          cat > native.txt <<EOF
+          [build_machine]
+          c = ['clang']
+          cpp = ['clang++']
+          ar = 'llvm-ar'
+          strip = 'llvm-strip'
+          c_ld = 'ld.lld'
+          cpp_ld = 'ld.lld'
+          system = 'linux'
+          cpu_family = 'x86_64'
+          cpu = 'x86_64'
+          endian = 'little'
+          EOF
+
+          meson setup build-android-aarch64 \
+            --cross-file android-aarch64.txt \
+            --native-file native.txt \
+            --prefix /tmp/turnip \
+            -Dbuildtype=release -Dstrip=true \
+            -Dplatforms=android \
+            -Dvideo-codecs= \
+            -Dandroid-stub=true \
+            -Dgallium-drivers= \
+            -Dvulkan-drivers=freedreno \
+            -Dvulkan-beta=true \
+            -Dfreedreno-kmds=kgsl \
+            -Degl=disabled \
+            -Dplatform-sdk-version=36 \
+            -Dandroid-libbacktrace=disabled
+
+          ninja -C build-android-aarch64 install
+          test -f /tmp/turnip/lib/libvulkan_freedreno.so
+
+      - name: Package driver zip
+        run: |
+          set -e
+          cd /tmp/turnip/lib
+          file libvulkan_freedreno.so | tee /dev/stderr | grep -q "ARM aarch64"
+          nm -D libvulkan_freedreno.so | grep -q vk_icdGetInstanceProcAddr
+          HASH=$(git -C "$GITHUB_WORKSPACE/mesa" rev-parse --short HEAD)
+          VKPATCH=$(grep '^#define VK_HEADER_VERSION ' "$GITHUB_WORKSPACE/mesa/include/vulkan/vulkan_core.h" | awk '{print $3}')
+          cat > meta.json <<EOF
+          {
+            "schemaVersion": 1,
+            "name": "Turnip a5xx test ${HASH}",
+            "description": "Experimental Adreno 5xx Turnip (glavakartela/mesa-A5xx) with KGSL a5xx loader fix. Pixel 2 / Adreno 540 test build.",
+            "author": "community fork + local patch",
+            "packageVersion": "1",
+            "vendor": "Mesa",
+            "driverVersion": "Vulkan 1.4.${VKPATCH}",
+            "minApi": 28,
+            "libraryName": "libvulkan_freedreno.so"
+          }
+          EOF
+          zip -q "$GITHUB_WORKSPACE/turnip-a5xx-${HASH}.zip" libvulkan_freedreno.so meta.json
+          echo "ZIP_NAME=turnip-a5xx-${HASH}.zip" >> "$GITHUB_ENV"
+
+      - name: Upload driver
+        uses: actions/upload-artifact@v4
+        with:
+          name: turnip-a5xx-android
+          path: ${{ env.ZIP_NAME }}
+          if-no-files-found: error
