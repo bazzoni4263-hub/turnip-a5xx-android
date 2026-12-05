@@ -240,7 +240,8 @@ jobs:
             -Dplatforms=wayland,x11 \
             -Dopengl=false -Dgbm=disabled -Dglx=disabled -Degl=disabled -Dllvm=disabled \
             -Dvulkan-layers= -Dtools= -Dxmlconfig=disabled -Dvideo-codecs= \
-            -Dlibunwind=disabled -Dlmsensors=disabled -Dvalgrind=disabled
+            -Dlibunwind=disabled -Dlmsensors=disabled -Dvalgrind=disabled \
+            -Dxlib-lease=disabled
           ninja -C build-linux -k 0 src/freedreno/vulkan/libvulkan_freedreno.so 2>&1 | tee "$GITHUB_WORKSPACE/ninja-linux.log"
           test -f build-linux/src/freedreno/vulkan/libvulkan_freedreno.so
 
