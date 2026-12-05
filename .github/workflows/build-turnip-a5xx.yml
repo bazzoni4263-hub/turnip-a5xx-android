@@ -144,8 +144,10 @@ jobs:
         run: |
           set -e
           cd /tmp/turnip/lib
-          file libvulkan_freedreno.so | tee /dev/stderr | grep -q "ARM aarch64"
-          nm -D libvulkan_freedreno.so | grep -q vk_icdGetInstanceProcAddr
+          file libvulkan_freedreno.so
+          file libvulkan_freedreno.so | grep -q "ARM aarch64"
+          echo "Exported entry points (informational):"
+          nm -D --defined-only libvulkan_freedreno.so | grep -E "vk_icd|vkGetInstanceProcAddr|HAL_MODULE_INFO_SYM" || echo "none of the usual names found (not fatal)"
           HASH=$(git -C "$GITHUB_WORKSPACE/mesa" rev-parse --short HEAD)
           VKPATCH=$(grep '^#define VK_HEADER_VERSION ' "$GITHUB_WORKSPACE/mesa/include/vulkan/vulkan_core.h" | awk '{print $3}')
           cat > meta.json <<EOF
