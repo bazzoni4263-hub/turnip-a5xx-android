@@ -7,6 +7,7 @@ Experimental. Nothing here has been compiled or run on a device by the author of
 2. Upload these three things, keeping the paths:
    - `.github/workflows/build-turnip-a5xx.yml`
    - `apply_kgsl_a5xx_fix.py`
+   - `apply_a5xx_compile_fixes.py`
    - `README.md` (optional)
 3. Repo -> Actions -> "Build Turnip a5xx" -> Run workflow.
 4. When it finishes, download the `turnip-a5xx-android` artifact (a zip containing `turnip-a5xx-<hash>.zip`).
