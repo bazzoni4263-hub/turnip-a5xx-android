@@ -191,24 +191,25 @@ jobs:
             libxcb-randr0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev libxshmfence-dev libxrandr-dev
           pip3 install --break-system-packages meson mako pyyaml packaging
 
-      - name: Build a newer wayland-scanner and wayland-protocols (Mesa needs newer ones than Ubuntu ships)
+      - name: Build wayland-protocols (needs a newer scanner than Ubuntu ships, but only for this step)
         run: |
           set -e
-          DEPS="$HOME/deps"
-          export PKG_CONFIG_PATH="$DEPS/share/pkgconfig:$DEPS/lib/pkgconfig"
-          export PATH="$DEPS/bin:$PATH"
-          # scanner only (no libraries): the runtime libwayland from Ubuntu is used as-is
+          TOOLS="$HOME/wl-tools"   # new scanner: used ONLY to build wayland-protocols, never by Mesa
+          DEPS="$HOME/deps"        # wayland-protocols (just XML files + .pc): what Mesa uses
+          export PKG_CONFIG_PATH="$TOOLS/lib/pkgconfig:$TOOLS/share/pkgconfig"
+          export PATH="$TOOLS/bin:$PATH"
           git clone --depth 1 https://gitlab.freedesktop.org/wayland/wayland.git wl-src
-          meson setup wl-src/build wl-src --prefix "$DEPS" --libdir lib --buildtype release \
+          meson setup wl-src/build wl-src --prefix "$TOOLS" --libdir lib --buildtype release \
             -Dlibraries=false -Dscanner=true -Dtests=false -Ddocumentation=false -Ddtd_validation=false
           ninja -C wl-src/build install
           wayland-scanner --version
           git clone --depth 1 https://gitlab.freedesktop.org/wayland/wayland-protocols.git wlp
           meson setup wlp/build wlp --prefix "$DEPS" -Dtests=false
           ninja -C wlp/build install
-          pkg-config --modversion wayland-protocols wayland-scanner
-          echo "PKG_CONFIG_PATH=$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
-          echo "$DEPS/bin" >> "$GITHUB_PATH"
+          # Mesa's meson Wayland module insists the scanner has the same version as libwayland-client (Ubuntu's
+          # 1.22.0), so the new scanner must stay OUT of PATH/PKG_CONFIG_PATH for the Mesa build.
+          echo "PKG_CONFIG_PATH=$DEPS/share/pkgconfig" >> "$GITHUB_ENV"
+          PKG_CONFIG_PATH="$DEPS/share/pkgconfig" pkg-config --modversion wayland-protocols
 
       - name: Get the a5xx Mesa fork
         env:
