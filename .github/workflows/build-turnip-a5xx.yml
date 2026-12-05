@@ -188,7 +188,7 @@ jobs:
           sudo apt-get install -y ninja-build flex bison git perl python3-pip glslang-tools curl zip patch pkg-config \
             clang binutils zlib1g-dev libzstd-dev libexpat1-dev libdrm-dev \
             libwayland-dev libwayland-bin libx11-dev libx11-xcb-dev libxcb1-dev libxcb-dri3-dev libxcb-present-dev \
-            libxcb-randr0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev libxshmfence-dev
+            libxcb-randr0-dev libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev libxshmfence-dev libxrandr-dev
           pip3 install --break-system-packages meson mako pyyaml packaging
 
       - name: Build a newer wayland-scanner and wayland-protocols (Mesa needs newer ones than Ubuntu ships)
@@ -241,7 +241,7 @@ jobs:
             -Dopengl=false -Dgbm=disabled -Dglx=disabled -Degl=disabled -Dllvm=disabled \
             -Dvulkan-layers= -Dtools= -Dxmlconfig=disabled -Dvideo-codecs= \
             -Dlibunwind=disabled -Dlmsensors=disabled -Dvalgrind=disabled \
-            -Dxlib-lease=disabled
+            -Dxlib-lease=disabled 2>&1 | tee "$GITHUB_WORKSPACE/meson-setup.log"
           ninja -C build-linux -k 0 src/freedreno/vulkan/libvulkan_freedreno.so 2>&1 | tee "$GITHUB_WORKSPACE/ninja-linux.log"
           test -f build-linux/src/freedreno/vulkan/libvulkan_freedreno.so
 
@@ -251,10 +251,15 @@ jobs:
           {
             echo '### First Linux build errors'
             echo '```'
-            grep -n -A14 -m6 '^FAILED:' ninja-linux.log | head -160
+            grep -h -n -B2 -A3 'ERROR' meson-setup.log 2>/dev/null | head -60
+            grep -n -A14 -m6 '^FAILED:' ninja-linux.log 2>/dev/null | head -160
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          tail -60 mesa/build-linux/meson-logs/meson-log.txt 2>/dev/null | tail -40 || true
+          # Also expose the errors as annotations, which show on the run page without opening the logs
+          { grep -h -E 'ERROR|error:' meson-setup.log ninja-linux.log 2>/dev/null || true; } | head -8 | cut -c1-400 | sed 's/%/%25/g' | while IFS= read -r line; do
+            echo "::error title=Linux build::${line}"
+          done
+          tail -30 meson-setup.log 2>/dev/null | cut -c1-300 | sed 's/%/%25/g' | sed 's/^/::notice title=meson tail::/' | tail -12
 
       - name: Upload build log on failure
         if: failure()
