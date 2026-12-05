@@ -45,6 +45,9 @@ jobs:
       - name: Let the KGSL loader accept Adreno 5xx kernels
         run: python3 apply_kgsl_a5xx_fix.py mesa
 
+      - name: Apply compile fixes for the NDK compiler
+        run: python3 apply_a5xx_compile_fixes.py mesa
+
       - name: Download Android NDK
         run: |
           curl -fsSL "https://dl.google.com/android/repository/${NDK_VER}-linux.zip" -o ndk.zip
